@@ -83,6 +83,33 @@ with ExitStack() as stack:
             page.get_by_text("검토한 초안 적용", exact=True).click()
             page.fill("#aiKey", "")
             assert page.locator("#suggest").is_disabled()
+            # 사용할 AI를 Claude로 바꿔 같은 흐름을 확인한다
+            sent = []
+            def claude(route):
+                h = route.request.headers
+                assert h["x-api-key"] == "fixture-claude-key" and h["anthropic-version"] == "2023-06-01"
+                assert h["anthropic-dangerous-direct-browser-access"] == "true"
+                if route.request.method == "POST":
+                    body = route.request.post_data_json
+                    sent.append(body)
+                    assert not {"temperature", "top_p", "thinking"} & set(body)
+                    route.fulfill(json={"content": [{"type": "thinking", "thinking": "x"}, {"type": "text", "text": "```json\n" + json.dumps(draft) + "\n```"}], "stop_reason": "end_turn"})
+                else:
+                    route.fulfill(json={"data": [{"id": "claude-haiku-5-5", "display_name": "Claude Haiku 5.5"}, {"id": "claude-sonnet-5-5", "display_name": "Claude Sonnet 5.5"}]})
+            page.route("https://api.anthropic.com/**", claude)
+            page.fill("#aiKey", "fixture-key")
+            page.select_option("#aiProvider", "claude")
+            assert page.input_value("#aiKey") == "" and page.locator("#aiKeyLabel").inner_text() == "내 Claude API 키"
+            assert page.locator("#models").is_disabled() and page.locator("#model option").count() == 0
+            page.fill("#aiKey", "fixture-claude-key")
+            page.click("#models")
+            page.wait_for_selector("#suggest:enabled")
+            assert page.locator("#model option").count() == 2 and page.input_value("#model") == "claude-sonnet-5-5"
+            page.click("#suggest")
+            page.get_by_text("검토한 초안 적용", exact=True).click()
+            assert sent[0]["model"] == "claude-sonnet-5-5" and "JSON만 출력" in sent[0]["messages"][0]["content"]
+            page.select_option("#aiProvider", "gemini")
+            assert page.input_value("#aiKey") == "" and page.locator("#suggest").is_disabled()
         for k in range(6):
             page.click(f'#kinds button[data-kind="{k}"]')
             assert "L1-A4" in page.locator("#preview").inner_text()

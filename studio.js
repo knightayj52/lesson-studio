@@ -417,6 +417,56 @@ $("analyze").onclick = () => {
   };
   box.append(add);
 };
+// 영쌤클래스 Claude 모델 표준 (2026-11-29) — 다른 앱에도 이 구획을 그대로 복사
+// · 브라우저에서 직접 호출하므로 anthropic-dangerous-direct-browser-access 헤더가 필요하다.
+// · 최신 Claude 모델은 temperature·top_p를 보내면 400으로 거절하므로 보내지 않는다.
+// · 생각(thinking)이 기본으로 켜져 있어 답이 여러 조각으로 온다. type이 "text"인 조각만 이어 붙이고, max_tokens는 생각 분량까지 넉넉히 준다.
+const CLAUDE = {
+  list: [
+    { id: "claude-sonnet-5-5", name: "Claude Sonnet 5.5 · 추천" },
+    { id: "claude-haiku-5-5", name: "Claude Haiku 5.5 · 가장 저렴·빠름" },
+    { id: "claude-opus-5-5", name: "Claude Opus 5.5 · 최고 품질(비용 2배)" },
+  ],
+  base: "https://api.anthropic.com/v1/",
+  version: "2023-06-01",
+  jsonNote: "\n응답은 JSON만 출력한다. 코드블록(```)이나 설명 문장을 붙이지 않는다.",
+};
+const isClaude = () => $("aiProvider").value === "claude";
+async function claude(path, options = {}) {
+  const key = $("aiKey").value.trim();
+  if (!key) throw Error("Claude API 키를 입력하세요.");
+  const r = await fetch(CLAUDE.base + path, {
+    ...options,
+    headers: {
+      "x-api-key": key,
+      "anthropic-version": CLAUDE.version,
+      "anthropic-dangerous-direct-browser-access": "true",
+      ...options.headers,
+    },
+  });
+  if (!r.ok) {
+    const message = (await r.json().catch(() => ({}))).error?.message || "";
+    const e = Error(
+      /credit balance|billing/i.test(message)
+        ? "Claude API 크레딧이 부족합니다. Claude Console의 결제 화면에서 잔액을 확인하세요."
+        : "Claude " + r.status + " · 키, 모델 접근 권한 또는 사용 한도를 확인하세요.",
+    );
+    e.status = r.status;
+    throw e;
+  }
+  return r.json();
+}
+// Claude는 JSON 전용 응답 모드를 쓰지 않으므로, 코드블록이나 앞뒤 설명이 붙어도 JSON만 골라 읽는다.
+function looseJson(text) {
+  const t = String(text || "").trim(),
+    a = t.search(/[{[]/),
+    b = Math.max(t.lastIndexOf("}"), t.lastIndexOf("]"));
+  for (const x of [t, a >= 0 && b > a ? t.slice(a, b + 1) : ""])
+    try {
+      return JSON.parse(x);
+    } catch {}
+  return null;
+}
 async function gemini(path, options = {}) {
   const key = $("aiKey").value.trim();
   if (!key) throw Error("Gemini API 키를 입력하세요.");
@@ -442,12 +492,40 @@ function resetModels() {
   $("proposal").replaceChildren();
 }
 $("aiKey").oninput = resetModels;
+// 사용할 AI를 바꾸면 키 칸을 비운다(다른 AI의 키를 잘못 보내지 않도록). 키는 어느 쪽도 저장하지 않는다.
+$("aiProvider").onchange = () => {
+  $("aiKey").value = "";
+  $("aiKeyLabel").textContent = isClaude() ? "내 Claude API 키" : "내 Gemini API 키";
+  $("aiKeyLink").textContent = isClaude() ? "Claude Console에서 API 키 받기" : "Google AI Studio에서 API 키 받기";
+  $("aiKeyLink").href = isClaude() ? "https://platform.claude.com/settings/keys" : "https://aistudio.google.com/apikey";
+  resetModels();
+};
 $("model").onchange = () => { aiRun++; $("proposal").replaceChildren(); };
 $("models").onclick = async () => {
   resetModels();
   const run = aiRun;
   $("modelStatus").textContent = "모델을 불러오는 중입니다…";
   try {
+    if (isClaude()) {
+      // 내 키로 쓸 수 있는 모델을 물어보고, 목록을 받지 못하면(통신 문제) 추천 모델 세 가지를 보여 준다. 키 오류는 그대로 알린다.
+      let found = [];
+      try {
+        found = ((await claude("models?limit=100")).data || []).filter((m) => /^claude-/.test(m.id));
+      } catch (e) {
+        if (e.status) throw e;
+      }
+      if (run !== aiRun) return;
+      const rank = (id) => (CLAUDE.list.findIndex((m) => m.id === id) + 99) % 99;
+      const list = found.length
+        ? found.map((m) => ({ id: m.id, name: CLAUDE.list.find((x) => x.id === m.id)?.name || m.display_name || m.id })).sort((a, b) => rank(a.id) - rank(b.id) || b.id.localeCompare(a.id))
+        : CLAUDE.list;
+      for (const m of list) $("model").add(new Option(m.name, m.id));
+      $("model").disabled = $("suggest").disabled = false;
+      $("modelStatus").textContent = found.length
+        ? list.length + "개 모델을 불러왔습니다. 사용할 모델을 선택하세요."
+        : "모델 목록을 받지 못해 추천 모델을 표시했습니다. 사용할 모델을 선택하세요.";
+      return;
+    }
     let page = "",
       names = [];
     do {
@@ -512,21 +590,36 @@ $("suggest").onclick = async () => {
         sources: project.sources,
         lesson: l,
       });
-    const res = await gemini(model + ":generateContent", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json" },
-      }),
-    });
-    if (run !== aiRun) return;
-    const draft = JSON.parse(
-      res.candidates?.[0]?.content?.parts
-        ?.filter((p) => !p.thought)
-        .map((p) => p.text || "")
-        .join("") || "null",
-    );
+    let draft;
+    if (isClaude()) {
+      const res = await claude("messages", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          model,
+          max_tokens: 24000,
+          messages: [{ role: "user", content: prompt + CLAUDE.jsonNote }],
+        }),
+      });
+      if (run !== aiRun) return;
+      draft = looseJson((res.content || []).filter((b) => b.type === "text").map((b) => b.text || "").join(""));
+    } else {
+      const res = await gemini(model + ":generateContent", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json" },
+        }),
+      });
+      if (run !== aiRun) return;
+      draft = JSON.parse(
+        res.candidates?.[0]?.content?.parts
+          ?.filter((p) => !p.thought)
+          .map((p) => p.text || "")
+          .join("") || "null",
+      );
+    }
     if (
       !validDesign(draft) ||
       draft.stages.reduce((a, s) => a + s.time, 0) !==
