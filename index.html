@@ -32,7 +32,7 @@
         <br />
         프로젝트는 선생님 본인의
         <strong> Google Drive </strong>
-        에 저장됩니다. Gemini 초안 생성은 로그인 후 ‘수업 자료 제작’에서 내 API 키를 연결해 사용하세요.
+        에 저장됩니다. AI 초안 생성(Gemini 또는 Claude)은 로그인 후 ‘수업 자료 제작’에서 내 API 키를 연결해 사용하세요.
       </p>
       <button id="heroLogin">
         <svg aria-hidden="true" viewbox="0 0 48 48">
@@ -299,16 +299,23 @@
             <select id="whichLesson"></select>
           </label>
           <section aria-labelledby="geminiTitle">
-            <h3 id="geminiTitle">Gemini로 차시 초안 만들기</h3>
+            <h3 id="geminiTitle">AI로 차시 초안 만들기</h3>
             <p>
-              선택한 차시·단원 설계·연결 기준을 Google Gemini로 전송합니다. 학생
-              개인정보를 제외하세요.
+              선택한 차시·단원 설계·연결 기준을 아래에서 고른 AI(Google Gemini 또는
+              Anthropic Claude)로 전송합니다. 학생 개인정보를 제외하세요.
             </p>
             <label>
-              내 Gemini API 키
+              사용할 AI
+              <select id="aiProvider">
+                <option value="gemini">Google Gemini · 무료 키로 시작 가능</option>
+                <option value="claude">Anthropic Claude · 유료 키(크레딧) 필요</option>
+              </select>
+            </label>
+            <label>
+              <span id="aiKeyLabel">내 Gemini API 키</span>
               <input autocomplete="off" id="aiKey" type="password" />
             </label>
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio에서 API 키 받기</a>
+            <a id="aiKeyLink" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio에서 API 키 받기</a>
             <button id="models" disabled>모델 목록 불러오기</button>
             <p id="modelStatus" role="status">API 키를 입력한 뒤 모델 목록을 불러오세요. 키는 저장하지 않습니다.</p>
             <label>
